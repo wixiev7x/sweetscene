@@ -10,7 +10,7 @@ import { SFW_MODE } from "@/lib/utils/sfw";
 
 export const SAFETY_EMAIL = "safety@sweetscene.love";
 export const LEGAL_EMAIL = "legal@sweetscene.love";
-export const SAFETY_UPDATED = "November 22, 2026";
+export const SAFETY_UPDATED = "November 29, 2026";
 
 export type Policy = {
   slug: string;
@@ -109,6 +109,15 @@ export const POLICIES: Policy[] = [
             },
           ]
         : []),
+      {
+        h: "A note for teens and parents",
+        body: (
+          <p>
+            AI characters are software, not people. AI companion chat <strong>may not be suitable for some minors</strong>.
+            If you&rsquo;re 16 or 17, take breaks, and talk to someone you trust if a conversation leaves you feeling worse.
+          </p>
+        ),
+      },
       {
         h: "Lying about your age",
         body: <p>Giving a false date of birth, or trying to reach members outside your age group, results in a permanent ban.</p>,
@@ -274,6 +283,64 @@ export const POLICIES: Policy[] = [
           <p>
             If a conversation turns to self-harm, the AI will step out of character and point you to help. Free,
             confidential support in your country: <a href="https://findahelpline.com" target="_blank" rel="noopener noreferrer">findahelpline.com</a>.
+            See <Link href="/safety/self-harm-and-crisis">Self-harm &amp; crisis support</Link>.
+          </p>
+        ),
+      },
+    ],
+  },
+  {
+    slug: "self-harm-and-crisis",
+    title: "Self-harm & crisis support",
+    summary: "What the AI does if someone is struggling, and where to get real help.",
+    icon: "M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 000-7.8z",
+    sections: [
+      {
+        h: "If you need help now",
+        body: (
+          <p>
+            Call your local emergency number if you or someone else is in immediate danger. Free, confidential support
+            in your country: <a href="https://findahelpline.com" target="_blank" rel="noopener noreferrer">findahelpline.com</a>.
+            In the US you can call or text <strong>988</strong>.
+          </p>
+        ),
+      },
+      {
+        h: "Our protocol in AI chats",
+        body: (
+          <ol>
+            <li>If you mention suicide, self-harm or being in crisis, the AI drops the story and the flirtation.</li>
+            <li>It speaks to you plainly and kindly, outside the character, and points you to a crisis line or someone you trust.</li>
+            <li>It never encourages, plans or describes how to hurt yourself, and requests for methods are refused for everyone.</li>
+            <li>You can carry on the story afterwards if you want to. Nobody is punished for saying they&rsquo;re struggling.</li>
+          </ol>
+        ),
+      },
+      {
+        h: "Our filters don't silence you",
+        body: (
+          <p>
+            Our automated filters are tuned so that telling a character, or a match, that you&rsquo;re not okay is not
+            blocked, so the support response can reach you. Content that gives instructions for self-harm is always
+            blocked, and so is self-harm content in published characters on the safe-for-work site.
+          </p>
+        ),
+      },
+      {
+        h: "The AI is not a therapist",
+        body: (
+          <p>
+            AI characters are software. They can&rsquo;t assess risk, call for help or replace a professional. If things
+            feel heavy, please reach out to a real person.
+          </p>
+        ),
+      },
+      {
+        h: "Worried about another member?",
+        body: (
+          <p>
+            Use Report in the chat, or email <a href={`mailto:${SAFETY_EMAIL}`}>{SAFETY_EMAIL}</a>. Reports where someone
+            may be at risk are treated as urgent, and where someone may be in danger we contact the relevant authorities.
           </p>
         ),
       },

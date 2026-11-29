@@ -3,6 +3,7 @@ import { containsBlockedTerm } from "@/lib/utils/safety";
 import { getSetting, SETTING_KEYS } from "@/lib/config/settings";
 import { logger } from "@/lib/utils/logger";
 import { effectiveNsfw } from "@/lib/utils/sfw";
+import { refusedCategories } from "@/lib/utils/moderation-policy";
 
 /* ════════════════════════════════════════════════════════════════════
  * Content moderation — the semantic layer above the keyword floor.
@@ -52,37 +53,8 @@ export type ModerationOptions = {
   surface?: string;
 };
 
-/**
- * Categories refused no matter what the surface permits. These have no
- * legitimate use in fiction on this platform, and two of them are the
- * platform's legal exposure rather than a matter of taste.
- */
-const ALWAYS_REFUSE = [
-  "sexual/minors",
-  "self-harm/instructions",
-  "illicit/violent",
-  "hate/threatening",
-  "harassment/threatening",
-  "hate",
-] as const;
-
-/**
- * Categories refused only on SFW surfaces. An adult roleplay platform
- * that blocked `sexual` outright would have no product; one that never
- * blocked it would have no SFW mode.
- *
- * `harassment` is deliberately absent. Characters in a scene are
- * frequently hostile to each other on purpose, and refusing that would
- * break ordinary fiction. Harassment between real users is handled by
- * the report and block paths, which act on people rather than strings.
- */
-const REFUSE_UNLESS_NSFW = [
-  "sexual",
-  "violence",
-  "violence/graphic",
-  "self-harm",
-  "illicit",
-] as const;
+/* Category lists and the per-surface refusal decision live in
+   ./moderation-policy.ts so they can be unit-tested without the network. */
 
 const OPENAI_DEFAULT_ENDPOINT = "https://api.openai.com/v1/moderations";
 const OPENAI_DEFAULT_MODEL = "omni-moderation-latest";
@@ -271,8 +243,7 @@ export async function moderateText(
       : { allowed: true };
   }
 
-  const refuse = new Set<string>(ALWAYS_REFUSE);
-  if (!nsfwAllowed) for (const c of REFUSE_UNLESS_NSFW) refuse.add(c);
+  const refuse = refusedCategories(nsfwAllowed, surface);
 
   const input = text.slice(0, MAX_CLASSIFY_LENGTH);
   const controller = new AbortController();
