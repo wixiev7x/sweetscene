@@ -582,7 +582,9 @@ export async function appendSoloMessage(
   const HISTORY_WINDOW = 24;
   const recent = allMessages.slice(-HISTORY_WINDOW);
   if (allMessages.length > HISTORY_WINDOW && char.first_message) {
-    aiMessages.push({ role: "assistant", content: char.first_message.slice(0, 800) });
+    /* Author text in the assistant role: scrub it like every other
+       author field (buildCharacterChatPrompt / parseExampleDialog do). */
+    aiMessages.push({ role: "assistant", content: scrubInjection(char.first_message).slice(0, 800) });
   }
   for (const m of recent) {
     if (m.role === "user") {
