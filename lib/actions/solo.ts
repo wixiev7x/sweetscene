@@ -14,6 +14,12 @@ import { assertNotBanned } from "@/lib/utils/ban";
 import { isNsfwAccessAllowed } from "@/lib/verification/gate";
 import { MESSAGE_TOKEN_COST, WAITING_ROOM_MESSAGE_CAP } from "@/lib/config/constants";
 import type { AIMessage } from "@/lib/ai/provider";
+import {
+  isBreakReminderDue,
+  withBreakReminder,
+  stripBreakReminder,
+  BREAK_REMINDER_NOTICE,
+} from "@/lib/safety/break-reminder";
 
 /* ════════════════════════════════════════════════════════════════════
  * Phase 3 — Solo play persistence + character ratings.
@@ -28,6 +34,8 @@ type SoloMessage = {
   role: "user" | "assistant";
   content: string;
   created_at: string;
+  /** Set when platform text (not the character) was appended to content. */
+  notice?: typeof BREAK_REMINDER_NOTICE;
 };
 
 /** Subset of character fields the play page needs for display. */
@@ -72,6 +80,8 @@ type SessionResult = {
 type AppendResult = {
   content: string;
   tokensUsed: number;
+  /** Present when `content` ends with a platform notice (SB 243). */
+  notice?: typeof BREAK_REMINDER_NOTICE;
 } | { error: string };
 
 type SimpleResult = { success: true } | { error: string };
@@ -590,7 +600,10 @@ export async function appendSoloMessage(
     if (m.role === "user") {
       aiMessages.push({ role: "user", content: sanitizeAndScrub(m.content) });
     } else {
-      aiMessages.push({ role: "assistant", content: m.content });
+      aiMessages.push({
+        role: "assistant",
+        content: m.notice ? stripBreakReminder(m.content) : m.content,
+      });
     }
   }
   aiMessages.push({ role: "system", content: postHistoryReminder(adultScene, char.name) });
@@ -620,10 +633,25 @@ export async function appendSoloMessage(
     scrubInjection(sanitizeMessage(aiResult.content)),
     { nsfwAllowed: adultScene, surface: "solo_ai" }
   );
+
+  /* SB 243: users not known to be adults get a break + "this is AI"
+     notice at least every 3h of continuous chat. Unverified/unknown
+     cohort counts as minor (same safe default as matchmaking). The
+     notice rides inside the stored reply (flagged) so it shows now and
+     after reload, and is stripped before history goes back to the model. */
+  const { data: cohortRow } = await supabase
+    .from("profiles")
+    .select("age_cohort")
+    .eq("id", user.id)
+    .single();
+  const knownAdult = (cohortRow as { age_cohort?: string | null } | null)?.age_cohort === "adult";
+  const remind = !knownAdult && isBreakReminderDue(allMessages, Date.now());
+
   const aiMessage: SoloMessage = {
     role: "assistant",
-    content: aiText,
+    content: remind ? withBreakReminder(aiText, char.name) : aiText,
     created_at: new Date().toISOString(),
+    ...(remind ? { notice: BREAK_REMINDER_NOTICE } : {}),
   };
 
 const estimatedTokens = provider.estimateTokens(aiText);
@@ -654,7 +682,11 @@ const estimatedTokens = provider.estimateTokens(aiText);
     return { error: "Failed to save message" };
   }
 
-  return { content: aiText, tokensUsed: estimatedTokens };
+  return {
+    content: aiMessage.content,
+    tokensUsed: estimatedTokens,
+    ...(remind ? { notice: BREAK_REMINDER_NOTICE } : {}),
+  };
 }
 
 /**

@@ -10,7 +10,7 @@ import { SFW_MODE } from "@/lib/utils/sfw";
 
 export const SAFETY_EMAIL = "safety@sweetscene.love";
 export const LEGAL_EMAIL = "legal@sweetscene.love";
-export const SAFETY_UPDATED = "November 29, 2026";
+export const SAFETY_UPDATED = "November 30, 2026";
 
 export type Policy = {
   slug: string;
@@ -115,6 +115,8 @@ export const POLICIES: Policy[] = [
           <p>
             AI characters are software, not people. AI companion chat <strong>may not be suitable for some minors</strong>.
             If you&rsquo;re 16 or 17, take breaks, and talk to someone you trust if a conversation leaves you feeling worse.
+            Until an account is confirmed as 18+, solo character chats show a reminder at least every 3 hours of continuous
+            chatting to take a break and that the character is AI, not a person.
           </p>
         ),
       },
