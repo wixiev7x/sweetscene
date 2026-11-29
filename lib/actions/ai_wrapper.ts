@@ -11,6 +11,15 @@ import { getProvider } from "@/lib/ai";
 import type { AIMessage } from "@/lib/ai/provider";
 import { logger } from "@/lib/utils/logger";
 import { screenOutput } from "@/lib/utils/moderation";
+import {
+  isBreakReminderDue,
+  withBreakReminder,
+  stripBreakReminder,
+  BREAK_REMINDER_NOTICE,
+  BREAK_REMINDER_MARKER,
+  BREAK_REMINDER_LOOKBACK_MS,
+  type TimedMessage,
+} from "@/lib/safety/break-reminder";
 
 type AIResponseResult =
   | { content: string; characterId: string }
@@ -155,12 +164,12 @@ export async function generateAIResponse(
   const admin = createAdminClient();
   const { data: dbCharRaw } = await admin
     .from("characters")
-    .select("system_prompt, user_prompt, is_nsfw, triggers, limits")
+    .select("name, system_prompt, user_prompt, is_nsfw, triggers, limits")
     .eq("id", characterId)
     .single();
 
   const dbChar = dbCharRaw as
-    | { system_prompt: string | null; user_prompt: string; is_nsfw: boolean | null; triggers: string[] | null; limits: string[] | null }
+    | { name: string | null; system_prompt: string | null; user_prompt: string; is_nsfw: boolean | null; triggers: string[] | null; limits: string[] | null }
     | null;
 
   let systemPrompt: string;
@@ -299,7 +308,8 @@ export async function generateAIResponse(
     if (msg.sender_type === "human") {
       messages.push({ role: "user", content: scrubInjection(plaintext) });
     } else if (msg.sender_type === "ai") {
-      messages.push({ role: "assistant", content: plaintext });
+      /* SB 243 notice is platform text, never part of the character's voice. */
+      messages.push({ role: "assistant", content: stripBreakReminder(plaintext) });
     }
   }
 
@@ -338,7 +348,16 @@ export async function generateAIResponse(
     );
   }
 
+  /* Tokens are charged for the model's words only, not the notice. */
   const estimatedTokens = provider.estimateTokens(aiText);
+
+  /* SB 243: if any human in the match is not a known adult, add the
+     break + "this is AI" notice at least every 3h of continuous chat.
+     Same rule as solo chats (lib/actions/solo.ts). */
+  if (await matchNeedsBreakReminder(admin, match.user_a, match.user_b, matchId)) {
+    aiText = withBreakReminder(aiText, dbChar?.name ?? "This character");
+  }
+
   const encryptedText = encryptMessage(aiText);
 
   /* C5/H6/F1: apply_ai_turn RPC atomically inserts the AI message +
@@ -360,6 +379,47 @@ export async function generateAIResponse(
   }
 
   return { content: aiText, characterId };
+}
+
+/** Module-private (not exported: exports of a "use server" file are
+ * public endpoints). True when the match has a participant who is not a
+ * verified adult AND a break reminder is due. Unknown cohort = minor. */
+async function matchNeedsBreakReminder(
+  admin: ReturnType<typeof createAdminClient>,
+  userA: string | null,
+  userB: string | null,
+  matchId: string
+): Promise<boolean> {
+  const ids = [userA, userB].filter((x): x is string => !!x);
+  if (ids.length === 0) return false;
+  const { data: ps } = await admin.from("profiles").select("id, age_cohort").in("id", ids);
+  const rows = (ps ?? []) as { age_cohort: string | null }[];
+  const allAdults = rows.length === ids.length && rows.every((r) => r.age_cohort === "adult");
+  if (allAdults) return false;
+
+  /* Only the recent window matters: a stretch longer than this would
+     already have triggered a reminder inside it. */
+  const since = new Date(Date.now() - BREAK_REMINDER_LOOKBACK_MS).toISOString();
+  const { data: recent } = await admin
+    .from("messages")
+    .select("created_at, sender_type, content")
+    .eq("match_id", matchId)
+    .gte("created_at", since)
+    .order("created_at", { ascending: true })
+    .limit(1000);
+
+  const timed: TimedMessage[] = ((recent ?? []) as { created_at: string; sender_type: string; content: string }[]).map((m) => {
+    let notice: string | undefined;
+    if (m.sender_type === "ai") {
+      try {
+        if (decryptMessage(m.content).includes(BREAK_REMINDER_MARKER)) notice = BREAK_REMINDER_NOTICE;
+      } catch {
+        /* undecryptable row: treat as plain message */
+      }
+    }
+    return { created_at: m.created_at, ...(notice ? { notice } : {}) };
+  });
+  return isBreakReminderDue(timed, Date.now());
 }
 
 /**

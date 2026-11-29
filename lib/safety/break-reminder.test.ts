@@ -7,6 +7,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  BREAK_REMINDER_MARKER,
+  BREAK_REMINDER_LOOKBACK_MS,
+  BREAK_REMINDER_INTERVAL_MS,
   isBreakReminderDue,
   withBreakReminder,
   stripBreakReminder,
@@ -57,4 +60,16 @@ test("notice is stripped back to the exact AI reply for model history", () => {
   assert.match(shown, /Luna is an AI character, not a real person/);
   assert.equal(stripBreakReminder(shown), ai);
   assert.equal(stripBreakReminder(ai), ai);
+});
+
+test("marker identifies stored notices; lookback covers interval + gap", () => {
+  assert.ok(withBreakReminder("hi", "Luna").includes(BREAK_REMINDER_MARKER));
+  assert.ok(BREAK_REMINDER_LOOKBACK_MS > BREAK_REMINDER_INTERVAL_MS);
+});
+
+test("window truncated at lookback still fires (stretch older than window)", () => {
+  // messages every 5 min covering only the lookback window, no notice
+  const n = Math.floor(BREAK_REMINDER_LOOKBACK_MS / (5 * MIN));
+  const msgs = Array.from({ length: n }, (_, i) => at(i * 5));
+  assert.equal(isBreakReminderDue(msgs, T0 + n * 5 * MIN), true);
 });

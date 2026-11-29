@@ -59,6 +59,14 @@ export function breakReminderText(characterName: string): string {
 
 export const BREAK_REMINDER_SEPARATOR = "\n\n";
 
+/** Prefix that identifies a stored notice (used where no `notice` flag
+ * can be stored, e.g. encrypted match messages). */
+export const BREAK_REMINDER_MARKER = "[SweetScene notice]";
+
+/** How far back a caller must load messages to decide correctly:
+ * one full interval plus one continuity gap. */
+export const BREAK_REMINDER_LOOKBACK_MS = BREAK_REMINDER_INTERVAL_MS + CONTINUITY_GAP_MS;
+
 /** Appends the notice to an AI reply for display + storage. */
 export function withBreakReminder(aiText: string, characterName: string): string {
   return aiText + BREAK_REMINDER_SEPARATOR + breakReminderText(characterName);
@@ -67,6 +75,6 @@ export function withBreakReminder(aiText: string, characterName: string): string
 /** Removes the notice from a stored reply before it goes back to the
  *  model, so the character never "sees" or imitates platform text. */
 export function stripBreakReminder(content: string): string {
-  const i = content.lastIndexOf(BREAK_REMINDER_SEPARATOR + "[SweetScene notice]");
+  const i = content.lastIndexOf(BREAK_REMINDER_SEPARATOR + BREAK_REMINDER_MARKER);
   return i === -1 ? content : content.slice(0, i);
 }
