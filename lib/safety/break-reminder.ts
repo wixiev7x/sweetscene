@@ -72,9 +72,23 @@ export function withBreakReminder(aiText: string, characterName: string): string
   return aiText + BREAK_REMINDER_SEPARATOR + breakReminderText(characterName);
 }
 
-/** Removes the notice from a stored reply before it goes back to the
- *  model, so the character never "sees" or imitates platform text. */
+/** Marker of the crisis-referral notice (lib/safety/crisis-referral.ts).
+ *  Deliberately different from BREAK_REMINDER_MARKER: match chats detect a
+ *  past break reminder by marker, and a crisis notice must not reset that
+ *  3h clock. Defined here so stripping needs no import cycle. */
+export const CRISIS_REFERRAL_MARKER = "[SweetScene support]";
+
+const PLATFORM_MARKERS = [BREAK_REMINDER_MARKER, CRISIS_REFERRAL_MARKER] as const;
+
+/** Removes every platform notice (break reminder, crisis referral) from a
+ *  stored reply before it goes back to the model, so the character never
+ *  "sees" or imitates platform text. Notices are always appended after the
+ *  AI text, so everything from the first one onward is cut. */
 export function stripBreakReminder(content: string): string {
-  const i = content.lastIndexOf(BREAK_REMINDER_SEPARATOR + BREAK_REMINDER_MARKER);
-  return i === -1 ? content : content.slice(0, i);
+  let cut = -1;
+  for (const marker of PLATFORM_MARKERS) {
+    const i = content.indexOf(BREAK_REMINDER_SEPARATOR + marker);
+    if (i !== -1 && (cut === -1 || i < cut)) cut = i;
+  }
+  return cut === -1 ? content : content.slice(0, cut);
 }

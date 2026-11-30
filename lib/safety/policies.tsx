@@ -313,6 +313,11 @@ export const POLICIES: Policy[] = [
           <ol>
             <li>If you mention suicide, self-harm or being in crisis, the AI drops the story and the flirtation.</li>
             <li>It speaks to you plainly and kindly, outside the character, and points you to a crisis line or someone you trust.</li>
+            <li>
+              Whatever the AI says, SweetScene also adds a short support notice under the reply with a link to free,
+              confidential help. We count how many of these notices are shown (a number only, with no message text and no
+              account details) so we can report it as the law requires.
+            </li>
             <li>It never encourages, plans or describes how to hurt yourself, and requests for methods are refused for everyone.</li>
             <li>You can carry on the story afterwards if you want to. Nobody is punished for saying they&rsquo;re struggling.</li>
           </ol>

@@ -20,6 +20,10 @@ import {
   stripBreakReminder,
   BREAK_REMINDER_NOTICE,
 } from "@/lib/safety/break-reminder";
+import { withCrisisReferral, CRISIS_REFERRAL_NOTICE } from "@/lib/safety/crisis-referral";
+import { logCrisisReferral } from "@/lib/safety/referral-log";
+
+type PlatformNotice = typeof BREAK_REMINDER_NOTICE | typeof CRISIS_REFERRAL_NOTICE;
 
 /* ════════════════════════════════════════════════════════════════════
  * Phase 3 — Solo play persistence + character ratings.
@@ -34,8 +38,10 @@ type SoloMessage = {
   role: "user" | "assistant";
   content: string;
   created_at: string;
-  /** Set when platform text (not the character) was appended to content. */
-  notice?: typeof BREAK_REMINDER_NOTICE;
+  /** Set when platform text (not the character) was appended to content.
+   *  "break_reminder" wins when both notices ride on one reply, because
+   *  isBreakReminderDue anchors its 3h clock on that flag. */
+  notice?: PlatformNotice;
 };
 
 /** Subset of character fields the play page needs for display. */
@@ -81,7 +87,7 @@ type AppendResult = {
   content: string;
   tokensUsed: number;
   /** Present when `content` ends with a platform notice (SB 243). */
-  notice?: typeof BREAK_REMINDER_NOTICE;
+  notice?: PlatformNotice;
 } | { error: string };
 
 type SimpleResult = { success: true } | { error: string };
@@ -647,11 +653,25 @@ export async function appendSoloMessage(
   const knownAdult = (cohortRow as { age_cohort?: string | null } | null)?.age_cohort === "adult";
   const remind = !knownAdult && isBreakReminderDue(allMessages, Date.now());
 
+  /* SB 243: a crisis disclosure always gets a fixed referral notice
+     (all ages), whatever the model replied. Counted for the yearly
+     report after the message is saved. */
+  const crisis = verdict.crisis === true;
+
+  let shown = aiText;
+  if (crisis) shown = withCrisisReferral(shown);
+  if (remind) shown = withBreakReminder(shown, char.name);
+  const notice: PlatformNotice | undefined = remind
+    ? BREAK_REMINDER_NOTICE
+    : crisis
+      ? CRISIS_REFERRAL_NOTICE
+      : undefined;
+
   const aiMessage: SoloMessage = {
     role: "assistant",
-    content: remind ? withBreakReminder(aiText, char.name) : aiText,
+    content: shown,
     created_at: new Date().toISOString(),
-    ...(remind ? { notice: BREAK_REMINDER_NOTICE } : {}),
+    ...(notice ? { notice } : {}),
   };
 
 const estimatedTokens = provider.estimateTokens(aiText);
@@ -682,10 +702,12 @@ const estimatedTokens = provider.estimateTokens(aiText);
     return { error: "Failed to save message" };
   }
 
+  if (crisis) await logCrisisReferral(admin, "solo");
+
   return {
     content: aiMessage.content,
     tokensUsed: estimatedTokens,
-    ...(remind ? { notice: BREAK_REMINDER_NOTICE } : {}),
+    ...(notice ? { notice } : {}),
   };
 }
 

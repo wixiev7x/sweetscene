@@ -20,6 +20,8 @@ import {
   BREAK_REMINDER_LOOKBACK_MS,
   type TimedMessage,
 } from "@/lib/safety/break-reminder";
+import { looksLikeCrisis, withCrisisReferral } from "@/lib/safety/crisis-referral";
+import { logCrisisReferral } from "@/lib/safety/referral-log";
 
 type AIResponseResult =
   | { content: string; characterId: string }
@@ -292,6 +294,8 @@ export async function generateAIResponse(
 
   /* Decrypt message content before building the AI context. Each
      message's content is AES-256-GCM encrypted at rest. */
+  /* Latest message the AI is answering, if a human sent it (crisis check). */
+  let answeringHumanText: string | null = null;
   for (const msg of chatHistory) {
     let plaintext = "";
     try {
@@ -305,6 +309,8 @@ export async function generateAIResponse(
       });
     }
 
+    if (msg.sender_type === "human") answeringHumanText = plaintext;
+    else if (msg.sender_type === "ai") answeringHumanText = null;
     if (msg.sender_type === "human") {
       messages.push({ role: "user", content: scrubInjection(plaintext) });
     } else if (msg.sender_type === "ai") {
@@ -351,6 +357,14 @@ export async function generateAIResponse(
   /* Tokens are charged for the model's words only, not the notice. */
   const estimatedTokens = provider.estimateTokens(aiText);
 
+  /* SB 243: a crisis disclosure in the message being answered always gets
+     the fixed referral notice (all ages). Keyword floor only here: the
+     classifier verdict for that message ran in another request
+     (messages.ts). Uses its own marker, so it never resets the 3h
+     break-reminder clock below. */
+  const crisis = answeringHumanText !== null && looksLikeCrisis(answeringHumanText);
+  if (crisis) aiText = withCrisisReferral(aiText);
+
   /* SB 243: if any human in the match is not a known adult, add the
      break + "this is AI" notice at least every 3h of continuous chat.
      Same rule as solo chats (lib/actions/solo.ts). */
@@ -377,6 +391,8 @@ export async function generateAIResponse(
   if (!applyResult || !Array.isArray(applyResult) || (applyResult as unknown[]).length === 0) {
     return { error: "Failed to apply AI turn" };
   }
+
+  if (crisis) await logCrisisReferral(admin, "match");
 
   return { content: aiText, characterId };
 }

@@ -4,6 +4,7 @@ import { getSetting, SETTING_KEYS } from "@/lib/config/settings";
 import { logger } from "@/lib/utils/logger";
 import { effectiveNsfw } from "@/lib/utils/sfw";
 import { refusedCategories } from "@/lib/utils/moderation-policy";
+import { looksLikeCrisis } from "@/lib/safety/crisis-referral";
 
 /* ════════════════════════════════════════════════════════════════════
  * Content moderation — the semantic layer above the keyword floor.
@@ -34,7 +35,11 @@ import { refusedCategories } from "@/lib/utils/moderation-policy";
  * ════════════════════════════════════════════════════════════════════ */
 
 export type ModerationVerdict =
-  | { allowed: true }
+  /** `crisis`: the text reads like a self-harm / suicide disclosure
+   *  (classifier self-harm categories or the keyword floor in
+   *  lib/safety/crisis-referral.ts). Chat surfaces use it to attach the
+   *  SB 243 crisis-referral notice. Never shown to the author. */
+  | { allowed: true; crisis?: true }
   | { allowed: false; reason: string };
 
 export type ModerationOptions = {
@@ -71,9 +76,12 @@ const TIMEOUT_MS = 2500;
 const MAX_CLASSIFY_LENGTH = 8000;
 
 type ProviderOutcome =
-  | { ok: true; flagged: false }
+  | { ok: true; flagged: false; crisis?: boolean }
   | { ok: true; flagged: true; categories: string[] }
   | { ok: false };
+
+/** Classifier categories that signal a possible crisis disclosure. */
+const CRISIS_CATEGORIES = ["self-harm", "self-harm/intent", "self-harm/instructions"];
 
 /**
  * Calls OpenAI's moderations endpoint. The endpoint is free and does
@@ -115,7 +123,11 @@ async function classifyOpenAI(
 
   return hits.length > 0
     ? { ok: true, flagged: true, categories: hits }
-    : { ok: true, flagged: false };
+    : {
+        ok: true,
+        flagged: false,
+        crisis: CRISIS_CATEGORIES.some((c) => categories[c] === true),
+      };
 }
 
 /**
@@ -155,6 +167,7 @@ async function classifyWebhook(
     flagged?: unknown;
     allowed?: unknown;
     categories?: unknown;
+    crisis?: unknown;
   };
 
   const flagged =
@@ -167,7 +180,15 @@ async function classifyWebhook(
     return { ok: false };
   }
 
-  if (!flagged) return { ok: true, flagged: false };
+  if (!flagged) {
+    /* Optional: a webhook may report non-refused crisis signals as
+       `crisis: true` or via self-harm entries in `categories`. */
+    const cats = Array.isArray(body.categories) ? body.categories : [];
+    const crisis =
+      body.crisis === true ||
+      cats.some((c) => typeof c === "string" && CRISIS_CATEGORIES.includes(c));
+    return { ok: true, flagged: false, crisis };
+  }
 
   const categories = Array.isArray(body.categories)
     ? body.categories.filter((c): c is string => typeof c === "string")
@@ -202,6 +223,11 @@ export async function moderateText(
     return { allowed: false, reason: "Message blocked" };
   }
 
+  /* Keyword crisis floor: works with the classifier off or down. */
+  const keywordCrisis = looksLikeCrisis(text);
+  const allow = (classifierCrisis = false): ModerationVerdict =>
+    keywordCrisis || classifierCrisis ? { allowed: true, crisis: true } : { allowed: true };
+
   const provider = (
     await getSetting(
       SETTING_KEYS.moderationProvider,
@@ -212,7 +238,7 @@ export async function moderateText(
     .toLowerCase();
 
   if (!provider || provider === "none" || provider === "off") {
-    return { allowed: true };
+    return allow();
   }
 
   const [apiKey, endpointSetting, failClosedSetting] = await Promise.all([
@@ -240,7 +266,7 @@ export async function moderateText(
     logger.error("moderation_misconfigured", { provider, surface });
     return failClosed
       ? { allowed: false, reason: "Message could not be checked. Try again." }
-      : { allowed: true };
+      : allow();
   }
 
   const refuse = refusedCategories(nsfwAllowed, surface);
@@ -291,7 +317,7 @@ export async function moderateText(
        ran and passed, so this is not an unscreened message — it is a
        message screened by one layer instead of two. Operators who
        would rather take the downtime set moderation_fail_closed=true. */
-    return { allowed: true };
+    return allow();
   }
 
   if (outcome.flagged) {
@@ -306,7 +332,7 @@ export async function moderateText(
     return { allowed: false, reason: "Message blocked" };
   }
 
-  return { allowed: true };
+  return allow(outcome.crisis === true);
 }
 
 /**
