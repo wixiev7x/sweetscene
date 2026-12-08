@@ -1,6 +1,8 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server-admin";
 import { MATCHMAKING_TIMEOUT_MS, type QueueRow } from "@/lib/matchmaking";
+import { cohortOf, pairRefusal } from "@/lib/pairing";
+import { loadPairingFacts } from "@/lib/pairing-server";
 
 function genderCompatible(a: QueueRow, b: QueueRow): boolean {
   const pa = a.preferred_gender ?? null;
@@ -21,17 +23,10 @@ export async function findAndCreateMatches(): Promise<number> {
 
   if (!waiting || waiting.length < 2) return 0;
 
-  /* Safety parity with the legacy lobby flow: never pair across age
-   * cohorts, never pair a banned account. Profiles are read with the
-   * service role because queue rows carry no cohort data. */
+  /* Same refusals as claim_match: age cohort, blocks, bans. */
   const userIds = [...new Set(waiting.map((w) => (w as QueueRow).user_id))];
-  const { data: profileRows } = await admin
-    .from("profiles")
-    .select("id, age_cohort, is_banned")
-    .in("id", userIds);
-  const cohortOf = new Map(
-    (profileRows ?? []).map((p) => [p.id as string, p])
-  );
+  const facts = await loadPairingFacts(admin, userIds);
+  if (!facts) return 0;
 
   let matched = 0;
   const matchedIds = new Set<string>();
@@ -43,15 +38,7 @@ export async function findAndCreateMatches(): Promise<number> {
       const a = waiting[i] as QueueRow;
       const b = waiting[j] as QueueRow;
 
-      const aP = cohortOf.get(a.user_id);
-      const bP = cohortOf.get(b.user_id);
-      if (!aP || !bP) continue;
-      if (aP.is_banned || bP.is_banned) continue;
-      /* Unverified cohort defaults to the minor pool — same safe
-       * default as the legacy lobby flow (cohortOf). */
-      const cohortA = aP.age_cohort === "adult" ? "adult" : "minor";
-      const cohortB = bP.age_cohort === "adult" ? "adult" : "minor";
-      if (cohortA !== cohortB) continue;
+      if (pairRefusal(a.user_id, b.user_id, facts)) continue;
 
       if (a.mode === "quick" || b.mode === "quick") {
         if (!genderCompatible(a, b)) continue;
@@ -69,6 +56,27 @@ export async function findAndCreateMatches(): Promise<number> {
          * queues by construction. */
         const sharedTags = a.kink_tags.filter((t) => b.kink_tags.includes(t));
 
+        /* Take both entries before creating the room. join, status and
+         * tick all run this matcher, so two runs can see the same pair;
+         * only one gets both rows back. */
+        const { data: claimed } = await admin
+          .from("matchmaking_queue")
+          .update({ status: "matched", matched_at: new Date().toISOString() })
+          .in("id", [a.id, b.id])
+          .eq("status", "waiting")
+          .select("id");
+        const claimedIds = ((claimed ?? []) as { id: string }[]).map((r) => r.id);
+        const release = () =>
+          admin
+            .from("matchmaking_queue")
+            .update({ status: "waiting", matched_at: null })
+            .in("id", claimedIds);
+        if (claimedIds.length !== 2) {
+          if (claimedIds.length > 0) await release();
+          if (!claimedIds.includes(a.id)) break;
+          continue;
+        }
+
         const { data: matchRow } = await admin
           .from("matches")
           .insert({
@@ -77,7 +85,7 @@ export async function findAndCreateMatches(): Promise<number> {
             is_ai_match: false,
             status: "active",
             tier,
-            cohort: cohortA,
+            cohort: cohortOf(facts.profiles.get(a.user_id)!),
             scenario_tags: sharedTags,
             shared_pool: tier === "deep" ? 10000 : 2000,
           })
@@ -85,24 +93,21 @@ export async function findAndCreateMatches(): Promise<number> {
           .single();
 
         const matchId = matchRow?.id;
+        if (!matchId) {
+          await release();
+          continue;
+        }
 
+        /* match_id exists in the live schema (verified) but not yet
+         * in the generated DB types — narrow cast, no behavior lie. */
         await admin
           .from("matchmaking_queue")
-          .update({ status: "matched", matched_with_user_id: b.user_id, matched_at: new Date().toISOString() })
+          .update({ matched_with_user_id: b.user_id, match_id: matchId } as never)
           .eq("id", a.id);
         await admin
           .from("matchmaking_queue")
-          .update({ status: "matched", matched_with_user_id: a.user_id, matched_at: new Date().toISOString() })
+          .update({ matched_with_user_id: a.user_id, match_id: matchId } as never)
           .eq("id", b.id);
-
-        if (matchId) {
-          /* match_id exists in the live schema (verified) but not yet
-           * in the generated DB types — narrow cast, no behavior lie. */
-          await admin
-            .from("matchmaking_queue")
-            .update({ match_id: matchId } as never)
-            .in("id", [a.id, b.id]);
-        }
 
         matchedIds.add(a.id);
         matchedIds.add(b.id);

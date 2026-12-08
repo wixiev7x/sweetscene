@@ -24,7 +24,7 @@ import { logger } from "@/lib/utils/logger";
  *   - sendMessage wraps send_human_message RPC (C1/H1/M2/M6).
  *   - getMatchMessages adds cursor pagination (M9).
  *   - decryptMessageContent verifies ciphertext belongs to the match (M1).
- *   - reportConversation wraps report_conversation RPC (M5).
+ *   - reportConversation checks participation server-side (M5).
  *   - Rate limiting on sendMessage and decrypt (H8/H9).
  *
  * Phase 7:
@@ -290,11 +290,10 @@ export async function decryptMessageContent(
 /**
  * Reports a conversation. Decrypts all messages in the match (capped
  * to the last 100 — S20) and stores them as an evidence_snapshot in
- * the reports table via the report_conversation SECURITY DEFINER RPC.
+ * the reports table.
  *
- * M5 fix: the RPC verifies the caller is a participant before filing
- * the report. Only the admin (service_role) can read reports — users
- * cannot.
+ * M5: the caller must be a participant. Reports are written and read
+ * with the service role only.
  */
 export async function reportConversation(
   matchId: string,
@@ -314,6 +313,16 @@ export async function reportConversation(
   if (!reason.trim()) {
     return { error: "Reason required" };
   }
+
+  /* Participant check: the insert below runs as service role. */
+  const { data: match } = await supabase
+    .from("matches")
+    .select("user_a, user_b")
+    .eq("id", matchId)
+    .or(`user_a.eq.${user.id},user_b.eq.${user.id}`)
+    .maybeSingle();
+  if (!match) return { error: "Match not found" };
+  const { user_a, user_b } = match as { user_a: string | null; user_b: string | null };
 
   /* Fetch the last 100 messages for the match (S20 cap). RLS: only
      participants can read message rows. */
@@ -346,16 +355,19 @@ export async function reportConversation(
       };
     });
 
-  /* M5: file the report via the RPC — it verifies participant + caps
-     evidence size. The RPC inserts into the reports table (INSERT-only
-     RLS for authenticated; only service_role can read). */
-  const { error: rpcError } = await supabase.rpc("report_conversation", {
-    p_match_id: matchId,
-    p_reason: reason.trim(),
-    p_evidence: evidence,
-  });
+  /* Evidence is built here and nowhere else: clients have no way to write
+     reports, so a snapshot can't be invented to get a partner banned. */
+  const { error: insertError } = await createAdminClient()
+    .from("reports")
+    .insert({
+      reporter_id: user.id,
+      match_id: matchId,
+      target_user_id: user_a === user.id ? user_b : user_a,
+      reason: reason.trim().slice(0, MAX_MESSAGE_LENGTH),
+      evidence_snapshot: evidence,
+    } as never);
 
-  if (rpcError) {
+  if (insertError) {
     return { error: "Failed to file report" };
   }
 

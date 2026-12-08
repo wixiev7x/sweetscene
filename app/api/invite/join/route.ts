@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/server-admin";
+import { cohortOf, pairRefusal } from "@/lib/pairing";
+import { loadPairingFacts } from "@/lib/pairing-server";
 
 export async function POST(req: NextRequest) {
   const supabase = await createClient();
@@ -41,12 +43,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ state: "matched", matchId: existing[0].id });
   }
 
+  /* An invite link doesn't override age cohorts, blocks or bans. The reply
+   * stays vague so it can't be used to probe any of them. */
+  const facts = await loadPairingFacts(admin, [link.creator_id, user.id]);
+  if (!facts || pairRefusal(link.creator_id, user.id, facts)) {
+    return NextResponse.json({ error: "This room isn't available to you." }, { status: 403 });
+  }
+
   const { data: match, error } = await admin
     .from("matches")
     .insert({
       user_a: link.creator_id,
       user_b: user.id,
       is_ai_match: false,
+      cohort: cohortOf(facts.profiles.get(link.creator_id)!),
       status: "active",
       tier: "quick",
       scenario_tags: [],

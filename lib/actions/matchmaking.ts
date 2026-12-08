@@ -274,7 +274,8 @@ export async function findMatch(
     return { error: "Not enough tokens" };
   }
 
-  const { data: newMatch, error: insertError } = await supabase
+  /* Clients can't write matches; the checks above are the gate. */
+  const { data: newMatch, error: insertError } = await createAdminClient()
     .from("matches")
     .insert({
       user_a: user.id,
@@ -386,7 +387,8 @@ export async function createAIMatch(
     return { error: "Not enough tokens" };
   }
 
-  const { data: newMatch, error: insertError } = await supabase
+  /* Clients can't write matches; the checks above are the gate. */
+  const { data: newMatch, error: insertError } = await createAdminClient()
     .from("matches")
     .insert({
       user_a: user.id,

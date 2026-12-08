@@ -37,6 +37,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ status: "timeout", match_id: null });
   }
 
+  /* Claimed by the matcher but the room isn't written yet: keep polling. */
+  if (data.status === "matched" && !data.match_id) {
+    return NextResponse.json({ ...data, status: "waiting", queue_position: null });
+  }
+
   let queuePosition: number | null = null;
   if (data.status === "waiting") {
     const { count } = await admin
