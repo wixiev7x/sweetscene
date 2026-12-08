@@ -18,13 +18,11 @@ import { logger } from "@/lib/utils/logger";
  * (RLS-only protection), which meant direct REST calls skipped
  * moderation entirely. Every write now goes through here: identity
  * from the session (or IP for anonymous confessions), rate limited,
- * moderated, injection-scrubbed, then inserted through the user client
- * so RLS still applies on top.
+ * moderated, injection-scrubbed, then inserted with the service role.
  *
- * NOTE: direct REST inserts against these tables remain possible for
- * anyone holding a valid session until the INSERT policies are
- * tightened at the database level — flagged for the operator in the
- * migration notes; the moderated path is now the app's only path.
+ * The database takes no client writes on these tables (migration
+ * 2026-12-09-01 dropped the INSERT policies and revoked the grants), so
+ * this file is the only way in. lib/community-contract.test.ts guards it.
  * ════════════════════════════════════════════════════════════════════ */
 
 /* ── Bots (community hosts, /create) ──────────────────────────────── */
@@ -112,7 +110,7 @@ export async function createBot(
   );
   if (!verdict.allowed) return { error: verdict.reason };
 
-  const { error } = await supabase.from("bots").insert({
+  const { error } = await createAdminClient().from("bots").insert({
     name,
     tagline,
     personality: scrubInjection(personality),
@@ -177,7 +175,7 @@ export async function postConfession(
   const verdict = await moderateText(text, { nsfwAllowed: false, surface: "confession" });
   if (!verdict.allowed) return { error: verdict.reason };
 
-  const { data, error } = await supabase
+  const { data, error } = await createAdminClient()
     .from("confessions")
     .insert({ text: scrubInjection(text), mood: safeMood, likes: 0 })
     .select("id, text, mood, likes, created_at")
@@ -228,7 +226,7 @@ export async function postBounty(
   );
   if (!verdict.allowed) return { error: verdict.reason };
 
-  const { data, error } = await supabase
+  const { data, error } = await createAdminClient()
     .from("bounties")
     .insert({ text: scrubInjection(text), tags, responses: 0 })
     .select("id, anonymous_author, text, tags, responses, created_at")
