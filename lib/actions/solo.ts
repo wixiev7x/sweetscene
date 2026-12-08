@@ -283,7 +283,8 @@ export async function startSoloSession(
     });
   }
 
-  const { data: session, error } = await supabase
+  /* Server-only write: clients have no INSERT on solo_sessions. */
+  const { data: session, error } = await createAdminClient()
     .from("solo_sessions")
     .insert({
       user_id: user.id,
@@ -370,7 +371,8 @@ export async function startWaitingRoomSession(): Promise<SessionResult> {
     });
   }
 
-  const { data: session, error } = await supabase
+  /* Server-only write: clients have no INSERT on solo_sessions. */
+  const { data: session, error } = await createAdminClient()
     .from("solo_sessions")
     .insert({
       user_id: user.id,
@@ -682,7 +684,7 @@ const estimatedTokens = provider.estimateTokens(aiText);
       p_new_messages` so concurrent calls can't lose messages. The
       tokens_used column is incremented by p_token_delta (not set
       absolutely) to avoid concurrent overwrites losing the count. */
-  const { data: appendData, error: updateError } = await supabase.rpc(
+  const { data: appendData, error: updateError } = await admin.rpc(
     "append_solo_messages",
     {
       p_session_id: sessionId,
@@ -868,10 +870,10 @@ export async function regenerateGreeting(
     ];
   }
 
-  /* Column REVOKE on (messages) means we use the update_solo_session
-     RPC. Pass the unchanged tokens_used so it's not modified. */
+  /* Service role: clients can't write solo history (ownership was checked
+     by the select above). Pass tokens_used unchanged. */
   const sessionTokens = (session.tokens_used as number) ?? 0;
-  const { error } = await supabase.rpc("update_solo_session", {
+  const { error } = await createAdminClient().rpc("update_solo_session", {
     p_session_id: sessionId,
     p_messages: newMessages,
     p_tokens_used: sessionTokens,
