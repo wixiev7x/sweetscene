@@ -16,9 +16,10 @@ import { awardPoints, isEstablished, POINTS } from "@/lib/community/points";
  * DEFINER RPC — it verifies the caller is a participant, the match is
  * ended/revealed, and no rating exists yet for this (match, rater).
  *
- * When both ratings exist, the RPC internally calls recompute_tier
- * (updates reputation_tier + earned_tags) and resolve_refund (credits
- * tokens to the wronged party based on AFK rules).
+ * Each rating refreshes the rated partner's reputation_tier + earned_tags
+ * via recompute_tier (reputation = ratings received). When both ratings
+ * exist, the RPC also calls resolve_refund (credits tokens to the wronged
+ * party based on AFK rules).
  * ════════════════════════════════════════════════════════════════════ */
 
 export type Vibe = "electric" | "warm" | "neutral" | "cold";
@@ -46,7 +47,7 @@ type SubmitRatingResult = { success: true } | { error: string };
  *   2. Verifies the match status is 'ended' or 'revealed'.
  *   3. Verifies no rating exists yet for this (match, rater).
  *   4. Inserts the rating.
- *   5. If both ratings exist, calls recompute_tier for both users +
+ *   5. Recomputes the partner's tier; if both ratings exist, calls
  *      resolve_refund for the match.
  */
 export async function submitMatchRating(
