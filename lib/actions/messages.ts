@@ -118,10 +118,15 @@ export async function sendMessage(
 
   const encrypted = encryptMessage(scrubbed);
 
-  /* C1/H1/M2/M6: atomic RPC — no client-side matches.update needed. */
-  const { data: rpcResult, error: rpcError } = await supabase.rpc(
-    "send_human_message",
+  /* C1/H1/M2/M6: atomic RPC — no client-side matches.update needed.
+     2026-12-09-03: the server-only variant. The sender is the verified
+     session user; the RPC still checks participation, ban, block and the
+     AI-turn gate. Signed-in users can't call it (or, after 2026-12-09-04,
+     the old send_human_message), so the checks above can't be skipped. */
+  const { data: rpcResult, error: rpcError } = await createAdminClient().rpc(
+    "send_human_message_as",
     {
+      p_sender: user.id,
       p_match_id: matchId,
       p_encrypted_content: encrypted,
     }

@@ -26,7 +26,7 @@ test("no direct client insert into messages", () => {
 
 test("app sends human messages through the RPC, never a table insert", () => {
   const app = readFileSync(new URL("./actions/messages.ts", import.meta.url), "utf8");
-  assert.match(app, /rpc\(\s*"send_human_message"/);
+  assert.match(app, /createAdminClient\(\)\.rpc\(\s*"send_human_message_as"/);
   assert.doesNotMatch(app, /from\("messages"\)\s*\.(insert|upsert|update)/);
 });
 

@@ -16,7 +16,7 @@ function latestRpcBody(): { file: string; body: string } {
   const files = readdirSync(migDir).filter((f) => f.endsWith(".sql")).sort();
   for (const file of files.reverse()) {
     const sql = readFileSync(new URL(file, migDir), "utf8");
-    const start = sql.search(/CREATE OR REPLACE FUNCTION (public\.)?send_human_message\s*\(/);
+    const start = sql.search(/CREATE OR REPLACE FUNCTION (public\.)?send_human_message(_as)?\s*\(/);
     if (start === -1) continue;
     const end = sql.indexOf("LANGUAGE plpgsql", start);
     return { file, body: sql.slice(start, end) };
@@ -42,6 +42,6 @@ test("revealed branch refuses blocked pairs and skips the AI-turn gate", () => {
   const branch = revealed.slice(0, revealed.indexOf("-- status = 'active'"));
   assert.match(branch, /user_blocks/, `${file}: no block check`);
   assert.doesNotMatch(branch, /ai_turn_due\s*=\s*true/, `${file}: DM gated on stale AI turn`);
-  assert.match(body, /is_current_user_banned\(\)/, `${file}: ban guard lost`);
+  assert.match(body, /is_current_user_banned\(\)|pr\.is_banned IS TRUE/, `${file}: ban guard lost`);
   assert.match(body, /IS DISTINCT FROM m_row\.user_a/, `${file}: NULL-safe participant guard lost`);
 });
