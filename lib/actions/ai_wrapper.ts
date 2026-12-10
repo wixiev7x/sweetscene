@@ -135,7 +135,12 @@ export async function generateAIResponse(
   /* H6: atomically claim the AI turn. If another caller already won
      the race, claim_ai_turn returns NULL and we abort. The RPC
      flips ai_turn_due to false + returns the current shared_pool. */
-  const { data: claimData } = await supabase.rpc("claim_ai_turn", {
+  /* Service role only (2026-12-10-01): a participant calling
+     claim_ai_turn directly could clear the turn so the AI never spoke.
+     Participation was checked above; the RPC re-checks it. */
+  const admin = createAdminClient();
+  const { data: claimData } = await admin.rpc("claim_ai_turn_as", {
+    p_user: user.id,
     p_match_id: matchId,
   });
 
@@ -163,7 +168,6 @@ export async function generateAIResponse(
 
   /* Read system_prompt via the admin client — the column is REVOKED
      from authenticated so browser queries can't extract it. */
-  const admin = createAdminClient();
   const { data: dbCharRaw } = await admin
     .from("characters")
     .select("name, system_prompt, user_prompt, is_nsfw, triggers, limits")
