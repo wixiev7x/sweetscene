@@ -135,9 +135,8 @@ async function pickCharacterIds(
  * Token accounting: tokens are deducted atomically via the
  * deduct_tokens RPC — no read-check-write race window. If the match
  * INSERT fails after deduction, the tokens are refunded via the
- * add_tokens RPC. On claim, if deduct_tokens returns NULL (insufficient
- * funds caused by a concurrent deduction), the match is un-claimed
- * via unclaim_match so another user can try.
+ * add_tokens RPC. Joining an existing match goes through claim_match_as,
+ * which claims and charges in one transaction (no tokens, no claim).
  *
  * VIP enforcement: the `deep` tier requires is_vip, re-checked
  * server-side (C4) so a user can't call the action directly with
@@ -213,31 +212,19 @@ export async function findMatch(
     .maybeSingle();
 
   if (existingMatch) {
-    /* Atomic, race-safe claim. The claim_match SECURITY DEFINER
-       function only sets user_b if it is still NULL, user_a is not us,
-       and the match is active. Two concurrent joiners can't both win. */
-    const { data: claimed } = await supabase.rpc("claim_match", {
+    /* Atomic, race-safe claim + payment in one transaction. claim_match_as
+       (service_role only, 2026-12-10-04) only sets user_b if it is still
+       NULL, the match is an active lobby match (never a private AI scene),
+       cohort/blocks/bans/VIP allow it, and the joiner can pay; otherwise
+       nothing changes. Two concurrent joiners can't both win. A direct
+       claim_match call used to join without paying. */
+    const { data: claimed } = await createAdminClient().rpc("claim_match_as", {
+      p_user: user.id,
       p_match_id: existingMatch.id,
-    });
+      p_amount: sharedPool,
+    } as never);
 
     if (claimed && Array.isArray(claimed) && claimed.length > 0) {
-      /* H5: atomic token deduction — no read-check-write race. */
-      const { data: deductResult } = await supabase.rpc("deduct_tokens", {
-        p_amount: sharedPool,
-      });
-
-      if (!deductResult || !Array.isArray(deductResult) || deductResult.length === 0) {
-        /* Deduction failed (insufficient funds due to a concurrent race).
-           Un-claim the match so another user can try. F3: unclaim_match
-           is service_role-only — called via the admin client. */
-        const admin = createAdminClient();
-        await admin.rpc("unclaim_match", {
-          p_match_id: existingMatch.id,
-          p_caller_id: user.id,
-        } as never);
-        return { error: "Not enough tokens" };
-      }
-
       /* Phase 11: notify the match creator (user_a) that their match
          was found. Best-effort — don't fail if the notification errors. */
       const { data: matchRow } = await supabase
