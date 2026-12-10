@@ -44,3 +44,13 @@ test("tier is computed from ratings received, partner refreshed on submit", () =
   assert.doesNotMatch(submit.body, /PERFORM recompute_tier\(auth\.uid\(\)\)/, `${submit.file}: own rating bumps own tier`);
   assert.match(submit.body, /IF m_row\.status NOT IN \('ended', 'revealed'\) THEN RETURN/, submit.file);
 });
+
+test("submit_match_rating checks vibe/reason and caps tags in the DB (2026-12-11-01)", () => {
+  const submit = latest("submit_match_rating");
+  assert.match(submit.body, /p_vibe IS NULL OR p_vibe NOT IN \('electric', 'warm', 'neutral', 'cold'\)/, submit.file);
+  assert.match(submit.body, /p_reason IS NULL OR p_reason NOT IN \('partner_afk', 'boring', 'i_left', 'mutual_end', 'good_end'\)/, submit.file);
+  assert.doesNotMatch(submit.body, /NOT IN \([^)]*instant_disconnect/, `${submit.file}: client may claim instant_disconnect`);
+  assert.match(submit.body, /left\(t, 20\)/, submit.file);
+  assert.match(submit.body, /LIMIT 3/, submit.file);
+  assert.match(submit.body, /VALUES \(p_match_id, auth\.uid\(\), p_vibe, v_tags,/, `${submit.file}: raw p_tags stored`);
+});
