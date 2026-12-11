@@ -66,11 +66,15 @@ export async function findAndCreateMatches(): Promise<number> {
           .eq("status", "waiting")
           .select("id");
         const claimedIds = ((claimed ?? []) as { id: string }[]).map((r) => r.id);
+        /* Only rows still in our claim go back to waiting: one the user
+         * cancelled in the meantime stays cancelled (cancel route). */
         const release = () =>
           admin
             .from("matchmaking_queue")
             .update({ status: "waiting", matched_at: null })
-            .in("id", claimedIds);
+            .in("id", claimedIds)
+            .eq("status", "matched")
+            .is("match_id", null);
         if (claimedIds.length !== 2) {
           if (claimedIds.length > 0) await release();
           if (!claimedIds.includes(a.id)) break;
@@ -99,15 +103,30 @@ export async function findAndCreateMatches(): Promise<number> {
         }
 
         /* match_id exists in the live schema (verified) but not yet
-         * in the generated DB types — narrow cast, no behavior lie. */
-        await admin
-          .from("matchmaking_queue")
-          .update({ matched_with_user_id: b.user_id, match_id: matchId } as never)
-          .eq("id", a.id);
-        await admin
-          .from("matchmaking_queue")
-          .update({ matched_with_user_id: a.user_id, match_id: matchId } as never)
-          .eq("id", b.id);
+         * in the generated DB types — narrow cast, no behavior lie.
+         * Conditional on our claim: if either user cancelled while the
+         * room was being written, end the room for them so the other one
+         * isn't left waiting in an active match with nobody. */
+        const link = (row: QueueRow, other: QueueRow) =>
+          admin
+            .from("matchmaking_queue")
+            .update({ matched_with_user_id: other.user_id, match_id: matchId } as never)
+            .eq("id", row.id)
+            .eq("status", "matched")
+            .select("id");
+        const [la, lb] = await Promise.all([link(a, b), link(b, a)]);
+        /* A failed request (error) is not a cancel: only "0 rows, no error" is. */
+        const lost = (r: { data: unknown[] | null; error: unknown }) => !r.error && !(r.data?.length);
+        const gone = [lost(la) ? a : null, lost(lb) ? b : null].filter(Boolean) as QueueRow[];
+        if (gone.length > 0) {
+          await admin.rpc("end_match", { p_match_id: matchId, p_reason: "instant_disconnect", p_caller_id: gone[0].user_id } as never);
+          /* The one who stayed keeps the link and lands on the ended
+           * scene. Not re-queued: their client may already be in the room,
+           * and a waiting row nobody polls would be matched again. */
+          matchedIds.add(a.id);
+          matchedIds.add(b.id);
+          break;
+        }
 
         matchedIds.add(a.id);
         matchedIds.add(b.id);
@@ -126,6 +145,7 @@ export async function expireOldEntries(): Promise<number> {
     .from("matchmaking_queue")
     .update({ status: "timeout" })
     .eq("status", "waiting")
-    .lt("created_at", cutoff);
-  return (data as unknown[] | null)?.length ?? 0;
+    .lt("created_at", cutoff)
+    .select("id");
+  return data?.length ?? 0;
 }

@@ -19,11 +19,13 @@ export async function GET(req: NextRequest) {
   await expireOldEntries();
 
   const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("matchmaking_queue")
-    .select("status, matched_with_user_id, matched_at, created_at, kink_tags, mode, match_id, user_id")
-    .eq("id", id)
-    .single();
+  const read = () =>
+    admin
+      .from("matchmaking_queue")
+      .select("status, matched_with_user_id, matched_at, created_at, kink_tags, mode, match_id, user_id")
+      .eq("id", id)
+      .single();
+  let { data, error } = await read();
 
   if (error || !data) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
@@ -33,8 +35,18 @@ export async function GET(req: NextRequest) {
 
   const elapsed = Date.now() - new Date(data.created_at).getTime();
   if (data.status === "waiting" && elapsed > MATCHMAKING_TIMEOUT_MS) {
-    await admin.from("matchmaking_queue").update({ status: "timeout" }).eq("id", id);
-    return NextResponse.json({ status: "timeout", match_id: null });
+    /* Only a row that is STILL waiting times out. A matcher run in another
+     * request may have taken it since the read above; overwriting that
+     * 'matched' left the partner alone in an active room. */
+    const { data: timedOut } = await admin
+      .from("matchmaking_queue")
+      .update({ status: "timeout" })
+      .eq("id", id)
+      .eq("status", "waiting")
+      .select("id");
+    if ((timedOut ?? []).length > 0) return NextResponse.json({ status: "timeout", match_id: null });
+    ({ data, error } = await read());
+    if (error || !data) return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
   /* Claimed by the matcher but the room isn't written yet: keep polling. */
